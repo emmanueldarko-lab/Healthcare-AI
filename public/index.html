@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HeartCare AI</title>
+<style>
+  :root { --navy:#0b1a3a; --navy2:#13285a; --blue:#1683f8; --bg:#f4f6fb; --text:#1b2438; --muted:#6b7488; --border:#d9deea; --green:#15803d; --red:#b91c1c; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--text); }
+  header { background:linear-gradient(135deg,var(--navy),var(--navy2)); color:#fff; padding:28px 20px; }
+  header .wrap { max-width:880px; margin:0 auto; }
+  header h1 { margin:0 0 4px; font-size:1.6rem; }
+  header p { margin:0; opacity:.8; }
+  main { max-width:880px; margin:0 auto; padding:24px 20px 48px; }
+  .card { background:#fff; border:1px solid var(--border); border-radius:14px; padding:24px; box-shadow:0 2px 10px rgba(11,26,58,.05); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:16px; }
+  label { display:block; font-size:.85rem; font-weight:600; margin-bottom:6px; }
+  input, select { width:100%; padding:10px 12px; border:1px solid var(--border); border-radius:8px; font-size:1rem; background:#fff; }
+  input:focus, select:focus { outline:2px solid var(--blue); border-color:var(--blue); }
+  button { margin-top:20px; background:var(--blue); color:#fff; border:0; border-radius:10px; padding:12px 22px; font-size:1rem; font-weight:600; cursor:pointer; }
+  button:disabled { opacity:.6; cursor:wait; }
+  button.secondary { background:#fff; color:var(--navy); border:1px solid var(--border); margin-left:8px; }
+  #result { margin-top:24px; display:none; }
+  .badge { display:inline-block; padding:6px 14px; border-radius:999px; font-weight:700; color:#fff; }
+  .pos { background:var(--red); } .neg { background:var(--green); }
+  .bar { height:12px; background:#e8ecf5; border-radius:999px; overflow:hidden; margin:14px 0 6px; }
+  .bar > div { height:100%; background:var(--blue); width:0; transition:width .6s ease; }
+  .error { color:var(--red); margin-top:12px; display:none; }
+  .note { margin-top:24px; font-size:.85rem; color:var(--muted); background:#fff8e1; border:1px solid #f2dd9b; border-radius:10px; padding:12px 14px; }
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <h1>HeartCare AI</h1>
+  <p>Heart disease risk assessment</p>
+</div></header>
+
+<main>
+  <form id="form" class="card" novalidate>
+    <div class="grid">
+      <div><label for="age">Age (years)</label><input id="age" type="number" step="any" min="1" max="120" required placeholder="e.g. 55"></div>
+      <div><label for="blood_pressure">Blood pressure (mmHg)</label><input id="blood_pressure" type="number" step="any" min="1" max="300" required placeholder="e.g. 130"></div>
+      <div><label for="cholesterol">Cholesterol (mg/dL)</label><input id="cholesterol" type="number" step="any" min="1" max="700" required placeholder="e.g. 200"></div>
+      <div><label for="bmi">BMI (kg/m²)</label><input id="bmi" type="number" step="any" min="1" max="80" required placeholder="e.g. 27"></div>
+      <div><label for="physical_activity">Physical activity (hours)</label><input id="physical_activity" type="number" step="any" min="0" max="100" required placeholder="e.g. 3"></div>
+      <div><label for="stress_level">Stress level (score)</label><input id="stress_level" type="number" step="any" min="0" max="100" required placeholder="e.g. 5"></div>
+      <div><label for="sex">Sex</label><select id="sex"><option>Male</option><option>Female</option></select></div>
+      <div><label for="smoker">Smoker</label><select id="smoker"><option>No</option><option>Yes</option></select></div>
+      <div><label for="diabetes">Diabetes</label><select id="diabetes"><option>No</option><option>Yes</option></select></div>
+      <div><label for="family_history">Family history</label><select id="family_history"><option>No</option><option>Yes</option></select></div>
+    </div>
+    <button id="submit" type="submit">Assess risk</button>
+    <button id="reset" class="secondary" type="button">Clear</button>
+    <div id="error" class="error"></div>
+
+    <div id="result">
+      <span id="badge" class="badge"></span>
+      <div class="bar"><div id="fill"></div></div>
+      <div id="prob" style="color:var(--muted)"></div>
+    </div>
+  </form>
+
+  <div class="note">
+    This tool was trained on a synthetic dataset of 500 records and performs only slightly better than chance
+    (test ROC-AUC ≈ 0.54). It demonstrates software functionality only. It is <strong>not</strong> a medical
+    diagnosis or clinical risk assessment and must not guide medical decisions.
+  </div>
+</main>
+
+<script>
+const NUM = ["age","blood_pressure","cholesterol","bmi","physical_activity","stress_level"];
+const CAT = ["sex","smoker","diabetes","family_history"];
+const $ = id => document.getElementById(id);
+
+$("form").addEventListener("submit", async e => {
+  e.preventDefault();
+  $("error").style.display = "none";
+  const body = {};
+  for (const k of NUM) {
+    const v = $(k).value.trim();
+    if (v === "" || !isFinite(Number(v))) { return showError("Please enter a valid number for " + $(k).previousElementSibling.textContent + "."); }
+    body[k] = Number(v);
+  }
+  for (const k of CAT) body[k] = $(k).value;
+
+  $("submit").disabled = true; $("submit").textContent = "Assessing…";
+  try {
+    const res = await fetch("/api/predict", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body) });
+    if (!res.ok) {
+      let msg = "The assessment service returned an error.";
+      if (res.status === 422) msg = "One or more values are outside the accepted range. Please check your inputs.";
+      throw new Error(msg);
+    }
+    const data = await res.json();
+    const pct = (data.probability * 100).toFixed(1);
+    $("badge").textContent = data.result;
+    $("badge").className = "badge " + (data.prediction === 1 ? "pos" : "neg");
+    $("prob").textContent = "Estimated model probability of heart disease: " + pct + "%";
+    $("result").style.display = "block";
+    requestAnimationFrame(() => $("fill").style.width = pct + "%");
+  } catch (err) {
+    showError(err.message || "Could not reach the assessment service.");
+  } finally {
+    $("submit").disabled = false; $("submit").textContent = "Assess risk";
+  }
+});
+
+$("reset").addEventListener("click", () => {
+  $("form").reset(); $("result").style.display = "none"; $("fill").style.width = "0"; $("error").style.display = "none";
+});
+
+function showError(m) { $("error").textContent = m; $("error").style.display = "block"; }
+</script>
+</body>
+</html>
